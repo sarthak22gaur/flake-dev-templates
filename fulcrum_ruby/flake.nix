@@ -1,25 +1,22 @@
 {
   description = "A Nix-flake-based Ruby development environment";
 
-  # Use nixos-unstable for most packages
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.nixpkgs-ruby.url = "github:bobvanderlinden/nixpkgs-ruby";
 
-  # Pin nixpkgs to a revision that provides Ruby 3.3.0 (required by Fulcrum)
-  inputs.rubyNixpkgs.url = "github:NixOS/nixpkgs/e89cf1c932006531f454de7d652163a9a5c86668";
-
-  outputs = { self, nixpkgs, rubyNixpkgs }:
+  outputs = { self, nixpkgs, nixpkgs-ruby }:
     let
       supportedSystems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
       forEachSupportedSystem = f: nixpkgs.lib.genAttrs supportedSystems (system: f {
         pkgs = import nixpkgs { inherit system; };
-        rubyPkgs = import rubyNixpkgs { inherit system; };
+        rubyPkgs = nixpkgs-ruby.packages.${system};
       });
     in
     {
       devShells = forEachSupportedSystem ({ pkgs, rubyPkgs }: {
         default = pkgs.mkShell {
           packages = with pkgs; [
-            (rubyPkgs.ruby_3_3)
+            rubyPkgs."ruby-3.4.9"
             libpq postgresql redis libxml2 libxslt zlib gcc xz libyaml
             pkg-config
             openssl
@@ -41,14 +38,14 @@
             export YAML_DIR="${pkgs.libyaml.dev or pkgs.libyaml}/lib"
 
             # Install the specific bundler version
-            if ! gem list -i "^bundler$" -v "2.6.6" > /dev/null; then
-              echo "Installing bundler 2.6.6..."
-              gem install bundler -v 2.6.6
+            if ! gem list -i "^bundler$" -v "4.0.0" > /dev/null; then
+              echo "Installing bundler 4.0.0..."
+              gem install bundler -v 4.0.0
             fi
 
             # Retrieve and set GitHub credentials dynamically
             GITHUB_PAT=$(pass $RUBY_PAT_DIR)
-            bundle config rubygems.pkg.github.com "$GITHUB_USERNAME:$GITHUB_PAT"
+            bundle config set rubygems.pkg.github.com "$GITHUB_USERNAME:$GITHUB_PAT"
           '';
         };
       });
