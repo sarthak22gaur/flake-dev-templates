@@ -31,6 +31,7 @@
               emulator
 
               # NDK & CMake (latest stable)
+              ndk-28-2-13676358  # Flutter 3.44's pinned ndkVersion (flutter.ndkVersion)
               ndk-29-0-14033849
               cmake-3-22-1
 
