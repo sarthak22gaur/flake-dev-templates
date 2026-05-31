@@ -24,6 +24,7 @@
             (android-sdk (sdkPkgs: with sdkPkgs; [
               # Core tools
               cmdline-tools-latest
+              build-tools-35-0-0  # AGP 8.11's default buildToolsVersion (incl. plugin subprojects)
               build-tools-36-0-0
               platform-tools
               platforms-android-36
