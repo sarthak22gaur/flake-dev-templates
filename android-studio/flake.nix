@@ -27,6 +27,8 @@
               build-tools-35-0-0  # AGP 8.11's default buildToolsVersion (incl. plugin subprojects)
               build-tools-36-0-0
               platform-tools
+              platforms-android-34  # firebase_core/messaging, purchases_flutter (compileSdk 34)
+              platforms-android-35  # jni, jni_flutter (compileSdk 35)
               platforms-android-36
               sources-android-36
               emulator
