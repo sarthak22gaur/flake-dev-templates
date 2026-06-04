@@ -24,7 +24,22 @@
           shellHook = ''
             if [ "$(uname -s)" = "Darwin" ]; then
               unset DEVELOPER_DIR SDKROOT
-              export DEVELOPER_DIR="$(/usr/bin/xcode-select -p)"
+              # Resolve a *full* Xcode, not the Command Line Tools (CLT can't
+              # build iOS/macOS apps). Prefer an installed Xcode.app over the
+              # mutable `xcode-select -p` pointer (which may point at CLT on a
+              # fresh machine or right after a macOS/Xcode update).
+              _xcsel="$(/usr/bin/xcode-select -p 2>/dev/null)"
+              case "$_xcsel" in
+                *Xcode*.app/Contents/Developer)
+                  export DEVELOPER_DIR="$_xcsel" ;;
+                *)
+                  if [ -d /Applications/Xcode.app/Contents/Developer ]; then
+                    export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+                  else
+                    echo "flutter devshell: WARNING - no full Xcode found; iOS/macOS builds will fail. Install Xcode and run: sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer" >&2
+                    export DEVELOPER_DIR="''${_xcsel:-/Library/Developer/CommandLineTools}"
+                  fi ;;
+              esac
               shim="''${XDG_CACHE_HOME:-$HOME/.cache}/nix-flutter-xcshim"
               mkdir -p "$shim"
               for t in xcrun xcodebuild xcode-select; do
