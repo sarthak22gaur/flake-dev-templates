@@ -28,7 +28,6 @@
               nodejs_24
               terraform
               gh
-              google-cloud-sdk
               supabase-cli
             ];
           in
