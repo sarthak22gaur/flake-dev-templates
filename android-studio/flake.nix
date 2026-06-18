@@ -19,8 +19,11 @@
     in
     {
       devShells = forEachSupportedSystem ({ pkgs, android-sdk }: {
-        default = pkgs.mkShell {
-          packages = with pkgs; [
+        default =
+          let jdk = pkgs.jdk17;
+          in pkgs.mkShell {
+          packages = [
+            jdk  # Java for Gradle (flutter build) + keytool (signing); JAVA_HOME set below
             (android-sdk (sdkPkgs: with sdkPkgs; [
               # Core tools
               cmdline-tools-latest
@@ -54,8 +57,12 @@
 
           shellHook = ''
             export ANDROID_HOME=$ANDROID_SDK_ROOT
-            export PATH=$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH
-            echo "Android 34 Nix dev env loaded"
+            # JDK for Gradle (flutter build appbundle) and keytool (release
+            # signing). Without JAVA_HOME the shell has no usable Java and both
+            # the AAB build and keystore generation fail.
+            export JAVA_HOME=${jdk.home}
+            export PATH=$JAVA_HOME/bin:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH
+            echo "Android 34 Nix dev env loaded (JDK 17)"
             echo "SDK location: $ANDROID_SDK_ROOT"
             echo "Available tools: adb, emulator, sdkmanager, avdmanager"
           '';
