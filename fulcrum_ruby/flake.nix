@@ -20,6 +20,7 @@
             libpq postgresql redis libxml2 libxslt zlib gcc xz libyaml
             pkg-config
             openssl
+            libffi
           ];
           shellHook = ''
             # Ensure Bundler installs gems into this project's vendor/bundle directory
@@ -31,7 +32,7 @@
 
             # Native gem build flags
             export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
-            export PKG_CONFIG_PATH="${pkgs.openssl.dev}/lib/pkgconfig:${pkgs.libpq.dev or pkgs.libpq}/lib/pkgconfig:${pkgs.libyaml.dev or pkgs.libyaml}/lib/pkgconfig:$PKG_CONFIG_PATH"
+            export PKG_CONFIG_PATH="${pkgs.openssl.dev}/lib/pkgconfig:${pkgs.libffi.dev}/lib/pkgconfig:${pkgs.libpq.dev or pkgs.libpq}/lib/pkgconfig:${pkgs.libyaml.dev or pkgs.libyaml}/lib/pkgconfig:$PKG_CONFIG_PATH"
             export LDFLAGS="-L${pkgs.openssl.out}/lib -L${pkgs.libpq.out or pkgs.libpq}/lib"
             export CPPFLAGS="-I${pkgs.openssl.dev}/include -I${pkgs.libpq.dev or pkgs.libpq}/include"
             export OPENSSL_DIR="${pkgs.openssl.dev}"
