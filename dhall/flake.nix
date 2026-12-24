@@ -3,35 +3,49 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  outputs = { self, nixpkgs }:
+  outputs =
+    { self, nixpkgs }:
     let
-      supportedSystems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
-      forEachSupportedSystem = f: nixpkgs.lib.genAttrs supportedSystems (system: f {
-        pkgs = import nixpkgs { inherit system; };
-      });
+      supportedSystems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "aarch64-darwin"
+      ];
+      forEachSupportedSystem =
+        f:
+        nixpkgs.lib.genAttrs supportedSystems (
+          system:
+          f {
+            pkgs = import nixpkgs { inherit system; };
+          }
+        );
     in
     {
-      devShells = forEachSupportedSystem ({ pkgs }: {
-        default =
-          let
-            # Helper function for building dhall-* tools
-            mkDhallTools = ls: builtins.map (tool: pkgs.haskellPackages."dhall-${tool}") ls;
+      devShells = forEachSupportedSystem (
+        { pkgs }: {
+          default =
+            let
+              # Helper function for building dhall-* tools
+              mkDhallTools = ls: builtins.map (tool: pkgs.haskellPackages."dhall-${tool}") ls;
 
-            dhallTools = mkDhallTools [
-              "bash"
-              "docs"
-              "json"
-              "lsp-server"
-              "nix"
-              "nixpkgs"
-              "openapi"
-              "toml"
-              "yaml"
-            ];
-          in
-          pkgs.mkShell {
-            packages = (with pkgs; [ dhall ]) ++ dhallTools;
-          };
-      });
+              dhallTools = mkDhallTools [
+                "bash"
+                "docs"
+                "json"
+                "lsp-server"
+                "nix"
+                "nixpkgs"
+                "openapi"
+                "toml"
+                "yaml"
+              ];
+            in
+            pkgs.mkShellNoCC {
+              packages = (with pkgs; [ dhall ]) ++ dhallTools;
+            };
+        }
+      );
+
+      formatter = forEachSupportedSystem ({ pkgs, ... }: pkgs.nixfmt-tree);
     };
 }

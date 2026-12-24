@@ -3,310 +3,135 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  outputs = { self, nixpkgs }:
+  outputs =
+    { self, nixpkgs }:
     let
-      supportedSystems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
-      forEachSupportedSystem = f: nixpkgs.lib.genAttrs supportedSystems (system: f {
-        pkgs = nixpkgs.legacyPackages.${system};
-      });
+      inherit (nixpkgs) lib;
 
-      scriptDrvs = forEachSupportedSystem ({ pkgs }:
-        let
-          getSystem = "SYSTEM=$(nix eval --impure --raw --expr 'builtins.currentSystem')";
-          forEachDir = exec: ''
-            for dir in */; do
-              (
-                cd "''${dir}"
+      supportedSystems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "aarch64-darwin"
+      ];
+      forEachSupportedSystem =
+        f: lib.genAttrs supportedSystems (system: f { pkgs = nixpkgs.legacyPackages.${system}; });
 
-                ${exec}
-              )
-            done
-          '';
-        in
-        {
-          format = pkgs.writeShellApplication {
-            name = "format";
-            runtimeInputs = with pkgs; [ nixpkgs-fmt ];
-            text = ''
-              shopt -s globstar
+      # Every top-level directory with a flake.nix is a template, described by its own flake
+      templateDirs = lib.filterAttrs (
+        name: type: type == "directory" && builtins.pathExists (./. + "/${name}/flake.nix")
+      ) (builtins.readDir ./.);
 
-              nixpkgs-fmt -- **/*.nix
-            '';
-          };
+      # Runs `exec` in every template (or just those passed as arguments), then
+      # reports all the failures together
+      forEachTemplate = name: exec: ''
+        root="$(git rev-parse --show-toplevel)"
+        cd "$root"
+        if [ "$#" -eq 0 ]; then set -- */flake.nix; fi
 
-          # only run this locally, as Actions will run out of disk space
-          build = pkgs.writeShellApplication {
-            name = "build";
-            text = ''
-              ${getSystem}
+        failed=()
+        for template in "$@"; do
+          template="''${template%%/*}"
+          echo "==> ${name} $template"
+          (cd "$root/$template" && ${exec}) || failed+=("$template")
+        done
 
-              ${forEachDir ''
-                echo "building ''${dir}"
-                nix build ".#devShells.''${SYSTEM}.default"
-              ''}
-            '';
-          };
-
-          check = pkgs.writeShellApplication {
-            name = "check";
-            text = forEachDir ''
-              echo "checking ''${dir}"
-              nix flake check --all-systems --no-build
-            '';
-          };
-
-          update = pkgs.writeShellApplication {
-            name = "update";
-            text = forEachDir ''
-              echo "updating ''${dir}"
-              nix flake update
-            '';
-          };
-        });
+        if [ "''${#failed[@]}" -gt 0 ]; then
+          echo "${name} failed: ''${failed[*]}" >&2
+          exit 1
+        fi
+      '';
     in
     {
-      devShells = forEachSupportedSystem ({ pkgs }: {
-        default = pkgs.mkShell {
-          packages =
-            with scriptDrvs.${pkgs.system}; [
-              build
-              check
-              format
-              update
-            ] ++ [ pkgs.nixpkgs-fmt ];
-        };
-      });
+      templates =
+        lib.mapAttrs (name: _: {
+          path = ./. + "/${name}";
+          inherit (import (./. + "/${name}/flake.nix")) description;
+        }) templateDirs
+        // {
+          default = self.templates.empty;
 
-      packages = forEachSupportedSystem ({ pkgs }:
-        rec {
-          default = dvt;
+          # Aliases
+          c = self.templates.c-cpp;
+          cpp = self.templates.c-cpp;
+          rt = self.templates.rust-toolchain;
+        };
+
+      formatter = forEachSupportedSystem ({ pkgs }: pkgs.nixfmt-tree);
+
+      packages = forEachSupportedSystem (
+        { pkgs }: {
+          default = self.packages.${pkgs.stdenv.hostPlatform.system}.dvt;
+
+          # Initialize a template in the current directory
           dvt = pkgs.writeShellApplication {
             name = "dvt";
-            bashOptions = [ "errexit" "pipefail" ];
             text = ''
-              if [ -z "''${1}" ]; then
-                echo "no template specified"
+              if [ "$#" -ne 1 ]; then
+                echo "usage: dvt <template>" >&2
                 exit 1
               fi
 
-              TEMPLATE=$1
-
-              nix \
-                --experimental-features 'nix-command flakes' \
-                flake init \
-                --template \
-                "github:the-nix-way/dev-templates#''${TEMPLATE}"
+              nix --extra-experimental-features 'nix-command flakes' \
+                flake init --template "github:sarthak22gaur/flake-dev-templates#$1"
             '';
+          };
+
+          # Evaluate every template on every system it supports
+          check = pkgs.writeShellApplication {
+            name = "check";
+            runtimeInputs = [ pkgs.git ];
+            text = forEachTemplate "check" "nix flake check --all-systems --no-build --no-update-lock-file";
+          };
+
+          # Only run this locally, as Actions will run out of disk space
+          build = pkgs.writeShellApplication {
+            name = "build";
+            runtimeInputs = [ pkgs.git ];
+            text = forEachTemplate "build" "nix build --no-link .#devShells.${pkgs.stdenv.hostPlatform.system}.default";
+          };
+
+          # Collect garbage, keeping whatever the projects' .envrc files load
+          gc = pkgs.writeShellApplication {
+            name = "gc";
+            runtimeInputs = with pkgs; [
+              coreutils
+              findutils
+              gawk
+              gnugrep
+            ];
+            text = builtins.readFile ./gc.sh;
+          };
+
+          # Update the root lock, then lock every template to that same nixpkgs
+          # so that shells share store paths. Resolving nixpkgs once also stays
+          # under GitHub's limit of 60 anonymous API requests per hour.
+          update = pkgs.writeShellApplication {
+            name = "update";
+            runtimeInputs = [
+              pkgs.git
+              pkgs.jq
+            ];
+            text = ''
+              nix flake update --flake "$(git rev-parse --show-toplevel)"
+              rev="$(jq -r .nodes.nixpkgs.locked.rev "$(git rev-parse --show-toplevel)/flake.lock")"
+            ''
+            + forEachTemplate "update" ''nix flake update --override-input nixpkgs "github:NixOS/nixpkgs/$rev"'';
           };
         }
       );
-    }
 
-    //
-
-    {
-      templates = rec {
-        default = empty;
-
-        bun = {
-          path = ./bun;
-          description = "Bun development environment";
-        };
-
-        c-cpp = {
-          path = ./c-cpp;
-          description = "C/C++ development environment";
-        };
-
-        clojure = {
-          path = ./clojure;
-          description = "Clojure development environment";
-        };
-
-        cue = {
-          path = ./cue;
-          description = "Cue development environment";
-        };
-
-        dhall = {
-          path = ./dhall;
-          description = "Dhall development environment";
-        };
-
-        elixir = {
-          path = ./elixir;
-          description = "Elixir development environment";
-        };
-
-        elm = {
-          path = ./elm;
-          description = "Elm development environment";
-        };
-
-        empty = {
-          path = ./empty;
-          description = "Empty dev template that you can customize at will";
-        };
-
-        gleam = {
-          path = ./gleam;
-          description = "Gleam development environment";
-        };
-
-        go = {
-          path = ./go;
-          description = "Go (Golang) development environment";
-        };
-
-        hashi = {
-          path = ./hashi;
-          description = "HashiCorp DevOps tools development environment";
-        };
-
-        haskell = {
-          path = ./haskell;
-          description = "Haskell development environment";
-        };
-
-        java = {
-          path = ./java;
-          description = "Java development environment";
-        };
-
-        jupyter = {
-          path = ./jupyter;
-          description = "Jupyter development environment";
-        };
-
-        kotlin = {
-          path = ./kotlin;
-          description = "Kotlin development environment";
-        };
-
-        latex = {
-          path = ./latex;
-          description = "LaTeX development environment";
-        };
-
-        lean4 = {
-          path = ./lean4;
-          description = "Lean 4 development environment";
-        };
-
-        nickel = {
-          path = ./nickel;
-          description = "Nickel development environment";
-        };
-
-        nim = {
-          path = ./nim;
-          description = "Nim development environment";
-        };
-
-        nix = {
-          path = ./nix;
-          description = "Nix development environment";
-        };
-
-        node = {
-          path = ./node;
-          description = "Node.js development environment";
-        };
-
-        ocaml = {
-          path = ./ocaml;
-          description = "OCaml development environment";
-        };
-
-        opa = {
-          path = ./opa;
-          description = "Open Policy Agent development environment";
-        };
-
-        php = {
-          path = ./php;
-          description = "PHP development environment";
-        };
-
-        platformio = {
-          path = ./platformio;
-          description = "PlatformIO development environment";
-        };
-
-        protobuf = {
-          path = ./protobuf;
-          description = "Protobuf development environment";
-        };
-
-        pulumi = {
-          path = ./pulumi;
-          description = "Pulumi development environment";
-        };
-
-        purescript = {
-          path = ./purescript;
-          description = "Purescript development environment";
-        };
-
-        python = {
-          path = ./python;
-          description = "Python development environment";
-        };
-
-        r = {
-          path = ./r;
-          description = "R development environment";
-        };
-
-        ruby = {
-          path = ./ruby;
-          description = "Ruby development environment";
-        };
-
-        rust = {
-          path = ./rust;
-          description = "Rust development environment";
-        };
-
-        rust-toolchain = {
-          path = ./rust-toolchain;
-          description = "Rust development environment with Rust version defined by a rust-toolchain.toml file";
-        };
-
-        scala = {
-          path = ./scala;
-          description = "Scala development environment";
-        };
-
-        shell = {
-          path = ./shell;
-          description = "Shell script development environment";
-        };
-
-        swi-prolog = {
-          path = ./swi-prolog;
-          description = "Swi-prolog development environment";
-        };
-
-        swift = {
-          path = ./swift;
-          description = "Swift development environment";
-        };
-
-        vlang = {
-          path = ./vlang;
-          description = "Vlang developent environment";
-        };
-
-        zig = {
-          path = ./zig;
-          description = "Zig development environment";
-        };
-
-        # Aliases
-        c = c-cpp;
-        cpp = c-cpp;
-        rt = rust-toolchain;
-      };
+      devShells = forEachSupportedSystem (
+        { pkgs }: {
+          default = pkgs.mkShellNoCC {
+            packages = with self.packages.${pkgs.stdenv.hostPlatform.system}; [
+              build
+              check
+              gc
+              update
+              pkgs.nixfmt-tree
+            ];
+          };
+        }
+      );
     };
 }
